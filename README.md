@@ -2,7 +2,8 @@
 
 Control a simulated SO-101 follower with six sliders in NVIDIA Isaac Sim
 or in a local web browser. Run the built-in motion demo, inspect measured
-joint positions, or send joint targets over HTTP.
+joint positions, or send joint targets over HTTP. The [EdBot reaction demo](#edbot-reactions)
+adds gesture playback and simulated face and hand tracking.
 
 ![SO-101 browser controller](preview.png)
 
@@ -25,6 +26,69 @@ python -m pip install -r requirements.txt
 
 The launcher uses the active Python executable. Set `ISAAC_PYTHON` to
 an absolute interpreter path to override it.
+
+## EdBot reactions
+
+After installing the requirements above, launch the reaction viewer from this checkout.
+Use the Isaac command only if you have accepted the [NVIDIA Omniverse license](https://docs.omniverse.nvidia.com/platform/latest/common/NVIDIA_Omniverse_License_Agreement.html).
+
+```bash
+# Choose one. Both use the same policy and browser controls.
+OMNI_KIT_ACCEPT_EULA=Y bash run.sh --reactions
+# Or use the SO-101 URDF directly with Mesa EGL, without Isaac or physics.
+python preview.py
+```
+
+Open [the viewer](http://127.0.0.1:8101/) and select **Play 22 s**. Click a
+reaction to take over. Drag on **Speaker** to simulate speech and a face
+position. Hold **Pointing hand** for 0.4 seconds and drag to guide the arm.
+**Task hold** suppresses social motion until released. **Stop** cancels playback
+and holds the current drive setpoint until **Resume**. The scripted demo
+includes its own stop and resume. Manual stops cancel any scheduled resume.
+
+The [py_trees policy](edbot/reactions.py) takes events and monotonic seconds.
+Each tick selects stop, task ownership, hand following, listening, expression
+or idle, in priority order. The [simulation adapter](reaction_sim.py) limits
+target changes to 80 degrees per second and preserves the jaw command.
+The inputs are synthetic. No camera, microphone or servo connection is required.
+The simulation hold supplies no hardware emergency protection.
+
+Reaction mode exposes `POST /event` instead of the manual `/target` endpoint.
+Use `GET /state` to inspect the selected reaction and measured pose.
+
+```bash
+curl -fsS http://127.0.0.1:8101/event -H 'Content-Type: application/json' -d '{"event":"greeting"}'
+```
+
+| Event | Behavior |
+| --- | --- |
+| `wake`, `greeting`, `agree`, `confused`, `thinking`, `happy` | Look up, wave, nod, tilt, think or sway |
+| `speaking`, `quiet` | Begin or end listening |
+| `{"event":"face","x":0.3,"y":0.4}` | Update speaker position while listening. Recenter after 0.5 s without updates. |
+| `{"event":"point","x":0.7,"y":0.5}` | Stream at 10–20 Hz. Follow after 0.4 s and release after a gap over 0.25 s or a `lost` event. |
+| `task_start`, `task_end` | Simulate a task owning or releasing the arm |
+| `stop`, `resume` | Latch or release a hold while preserving task ownership |
+| `idle`, `demo` | Clear interactive cues or start playback |
+
+Both coordinates range from 0 to 1 with image right and down positive.
+The mapping assumes a fixed front camera and needs calibration for a real mount.
+
+### Test and record
+
+```bash
+python -m unittest discover -s tests
+python preview.py --test
+# On a dedicated, idle reaction viewer, exercise the event endpoint.
+python tests/live.py
+# In a separate run with Isaac, record poses and frames, then encode with ffmpeg.
+OMNI_KIT_ACCEPT_EULA=Y bash run.sh --test-reactions --record
+python record.py .runtime/so101 edbot.mp4
+```
+
+The replay checks 4,400 simulation steps at 200 Hz and samples every tenth
+step. Omit `--record` to skip the image files. Encoding uses ffmpeg with
+drawtext and H.264. Set `SO101_PORT` consistently for the server and live test
+if the default port is in use.
 
 ## Start a demo
 

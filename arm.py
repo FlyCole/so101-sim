@@ -73,6 +73,13 @@ class Arm:
         self.command(HOME)
         self.steps = 0
 
+    @property
+    def names(self):
+        return self.robot.body_names
+
+    def hold(self):
+        return self.drive[0].rad2deg().tolist()
+
     def command(self, values):
         self.target = values
         self.goal = torch.tensor([values], dtype=torch.float32).deg2rad()
@@ -106,7 +113,16 @@ def check(arm):
 
 
 def main():
+    reactions = {'--test-reactions', '--reactions'}.intersection(sys.argv)
+    if reactions and (NATIVE or '--test' in sys.argv or len(reactions) != 1):
+        raise ValueError("Run one reaction mode separately from native and joint tests")
     arm = Arm()
+    if "--test-reactions" in sys.argv:
+        from reaction_sim import check as check_reactions
+        return check_reactions(arm, DT, MODEL, RUN, "--record" in sys.argv)
+    if "--reactions" in sys.argv:
+        from reaction_sim import serve
+        return serve(arm, DT, MODEL, "Isaac Lab · PhysX")
     if NATIVE:
         from native import run
         return run(arm, launcher.app, HOME, TEST, DT, '--test' in sys.argv)

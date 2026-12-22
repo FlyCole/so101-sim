@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EdBot · Reaction studio</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f3;color:#21282c;font:15px system-ui,sans-serif}
+main{max-width:1380px;margin:auto;padding:0 4vw 24px}
+header,.row,.group,footer{display:flex;align-items:center;gap:10px;justify-content:space-between}
+header{height:86px}strong{font-size:24px;letter-spacing:-1px}svg{vertical-align:middle;margin-right:10px}
+small,.label,output{font:12px ui-monospace,monospace;color:#56636a}
+.label{letter-spacing:1.4px;font-size:11px;text-transform:uppercase;font-weight:bold}
+#status{color:#117056}.offline{color:#ad3f2e!important}
+section{display:grid;grid-template-columns:minmax(0,1fr) 354px;gap:20px}
+aside,figure{border-radius:20px;border:1px solid #dce0df;overflow:hidden;background:white;margin:0}
+figure{position:relative;display:flex;flex-direction:column;justify-content:center;background:#eceff1}
+img{display:block;width:100%;aspect-ratio:1000/760;object-fit:contain;max-height:75vh;cursor:grab;touch-action:none}
+#overlay{position:absolute;top:24px;left:26px;right:26px;align-items:flex-start;pointer-events:none}
+#overlay button{pointer-events:auto}
+h1{margin:4px 0;font-size:clamp(21px,2.4vw,33px);font-weight:590;letter-spacing:-1px}
+figcaption{position:absolute;bottom:18px;left:24px;right:24px}
+aside{padding:22px;display:flex;flex-direction:column;gap:18px}
+h2{margin:0;font-size:19px;letter-spacing:-.4px}
+button{background:white;border:1px solid #d8dddf;font:550 14px system-ui;border-radius:10px;padding:10px 13px;color:inherit;cursor:pointer}
+button:hover{background:#f6f6f3;border-color:#adb4b6}
+button:disabled{opacity:.52;cursor:default}
+button[aria-pressed=true]{border-color:#cb661f;background:#fff3e8;color:#9d440e}
+#demo{background:#222b30;color:white;border:none}#demo span{color:#ffa04f;margin-right:8px}
+#stop{background:#ab382b;color:white;border:none}#stop.resume{background:#14684e}
+.group>*{flex:1}.group{gap:8px}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+#pad{position:relative;overflow:hidden;touch-action:none;cursor:crosshair;height:140px;border-radius:12px;border:1px solid #dfe2df;background:radial-gradient(#c8d0d2 .9px,transparent 1px) 50% 50%/15px 15px,#f6f8f8}
+#dot{position:absolute;top:50%;left:50%;background:#e27a22;width:15px;height:15px;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 6px #e27a2226}
+#help{line-height:1.55;display:block;min-height:38px;margin-top:9px}
+footer{flex-wrap:wrap;margin-top:18px}#readout{display:flex;gap:22px}
+#readout b{color:#252d33;font-size:14px}
+@media(max-width:900px){section{grid-template-columns:1fr}header{height:68px}img{max-height:48vh}#overlay{top:14px;left:16px;right:16px}figcaption{bottom:10px;left:16px;right:16px}#readout{gap:10px}#engine{display:none}#orbitHint{display:none}}
+</style>
+<main>
+<header>
+<div class="row"><strong><svg width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#242d31"/><path d="M8 27h13m-7 0 4-9-6-7 11-2 3 4m-3-4 3-4" stroke="#ffa04f" stroke-width="2.6" fill="none" stroke-linejoin="round" stroke-linecap="round"/><circle cx="12" cy="11" r="3" fill="white"/></svg>EdBot</strong><small id="engine"></small></div>
+<div class="row"><small id="status">Connecting…</small><button id="stop">■ &nbsp; Stop</button></div>
+</header>
+<section>
+<figure>
+<div id="overlay" class="row"><div><span class="label" id="mode">SO-101 · Simulation</span><h1 id="behavior">Starting up</h1></div><button id="reset">Reset view</button></div>
+<img id="screen" draggable="false" alt="SO-101 tabletop simulation">
+<figcaption class="row"><small id="orbitHint">Drag to orbit · Scroll to zoom</small><small id="step"></small></figcaption>
+</figure>
+<aside>
+<div class="row"><h2>Reactions</h2><button id="demo"><span>▶</span>Play 22 s</button></div>
+<div class="grid" id="expressions"></div>
+<div class="row"><span class="label">Simulated input</span><output id="coords">0.50, 0.50</output></div>
+<div class="group"><button id="point" aria-pressed="true">Pointing hand</button><button id="face" aria-pressed="false">Speaker</button></div>
+<div><div id="pad"><div id="dot"></div></div><small id="help">Press and hold for 0.4 s, then drag to guide the gripper. Release to end.</small></div>
+<div class="group"><button id="task">Task hold</button><button id="idle">Back to idle</button></div>
+</aside>
+</section>
+<footer><small>SO-101 &nbsp; / &nbsp; Synthetic events · No camera</small><output id="readout"></output></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const names={wake:'Look up',greeting:'Wave',agree:'Nod',confused:'Tilt head',thinking:'Think',happy:'Happy sway'};
+let state={},pointer,mode='point',xy={x:.5,y:.5},timer,orbit,yaw=-57,pitch=18,zoom=1.23,lastURL;
+const pad=$('pad'),screenView=$('screen');
+async function post(event,values={}){
+  try{
+    const res=await fetch('/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event,...values})});
+    if(!res.ok)throw Error();
+  }catch{$('status').textContent='Command failed';$('status').className='offline';}
+}
+function end(){
+  if(!timer)return;
+  clearInterval(timer);timer=null;pointer=null;
+  post(mode==='point'?'lost':'quiet');
+}
+function command(name){end();post(name);}
+for(const [event,label] of Object.entries(names)){
+  const btn=document.createElement('button');btn.textContent=label;btn.id=event;
+  btn.onclick=()=>command(event);$('expressions').append(btn);
+}
+$('demo').onclick=()=>command(state.demo?'idle':'demo');
+$('stop').onclick=()=>command(state.stopped?'resume':'stop');
+$('task').onclick=()=>command(state.task?'task_end':'task_start');
+$('idle').onclick=()=>command('idle');
+for(const key of ['face','point'])$(key).onclick=()=>{
+  end();mode=key;
+  for(const k of ['face','point'])$(k).setAttribute('aria-pressed',String(k===mode));
+  $('help').textContent=mode==='face'?'Hold and drag to simulate a moving speaker. Release to end speech.':'Press and hold for 0.4 s, then drag to guide the gripper. Release to end.';
+};
+const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+pad.onpointermove=e=>{
+  if(pointer!==e.pointerId)return;
+  const r=pad.getBoundingClientRect();
+  xy={x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};
+  $('dot').style.left=100*xy.x+'%';$('dot').style.top=100*xy.y+'%';
+  $('coords').textContent=xy.x.toFixed(2)+', '+xy.y.toFixed(2);
+};
+pad.onpointerdown=e=>{
+  if(timer||state.stopped||state.task)return;
+  pointer=e.pointerId;pad.setPointerCapture(pointer);pad.onpointermove(e);
+  if(mode==='face')post('speaking');
+  post(mode,xy);timer=setInterval(()=>post(mode,xy),65);
+};
+pad.onlostpointercapture=end;window.onblur=end;
+screenView.onpointerdown=e=>{orbit=[e.clientX,e.clientY];screenView.setPointerCapture(e.pointerId);};
+screenView.onpointermove=e=>{
+  if(!orbit)return;
+  yaw=clamp(yaw-(e.clientX-orbit[0])*.45,-360,360);
+  pitch=clamp(pitch+(e.clientY-orbit[1])*.35,5,89);orbit=[e.clientX,e.clientY];
+};
+screenView.onlostpointercapture=()=>orbit=null;
+screenView.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.5,2.5);};
+$('reset').onclick=()=>{yaw=-57;pitch=18;zoom=1.23;};
+async function refresh(){
+  try{
+    if(!$('engine').textContent)$('engine').textContent=(await (await fetch('/state')).json()).engine;
+    const res=await fetch('/frame?yaw='+yaw+'&pitch='+pitch+'&zoom='+zoom);
+    if(!res.ok)throw Error();
+    state=JSON.parse(res.headers.get('X-Arm'));
+    const url=URL.createObjectURL(await res.blob());
+    screenView.src=url;if(lastURL)URL.revokeObjectURL(lastURL);lastURL=url;
+    $('behavior').textContent=({...names,stopped:'Stopped',idle:'Idle',follow_hand:'Following hand',task:'Task hold',listening:'Listening'})[state.reaction];
+    $('mode').textContent=state.demo?'SO-101 · Demo':'SO-101 · Simulation';
+    $('demo').innerHTML=state.demo?'End demo':'<span>▶</span>Play 22 s';
+    $('stop').className=state.stopped?'resume':'';
+    $('stop').textContent=state.stopped?'Resume':'■  Stop';
+    $('task').textContent=state.task?'Release task':'Task hold';
+    for(const id of [...Object.keys(names),'idle','demo','task']){
+      $(id).disabled=!state.demo&&(state.stopped||(state.task&&id!=='task'));
+      $(id).setAttribute('aria-pressed',String(id===state.reaction||id==='task'&&state.task));
+    }
+    $('readout').innerHTML=[['Pan',0],['Flex',3],['Roll',4]].map(([name,i])=>'<span>'+name+' <b>'+state.actual[i].toFixed(1)+'°</b></span>').join('');
+    $('step').textContent=(state.step/200).toFixed(2)+' s';
+    $('status').textContent='● Live';$('status').className='';
+    setTimeout(refresh,document.hidden?650:24);
+  }catch{
+    $('status').textContent='Disconnected';$('status').className='offline';setTimeout(refresh,1000);
+  }
+}
+refresh();
+</script>
+</html>
