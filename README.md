@@ -44,13 +44,19 @@ Open [the viewer](http://127.0.0.1:8101/) and click **Run example**. During a
 table scan, the arm pauses to listen, resumes, turns toward a simulated sound
 on the right, finishes scanning and shows the gripper. For manual play, choose
 **Scan the table** or **Show the gripper**, then click **Listen**, either
-**Sound** arrow or any expression. The task clock pauses. Each gesture starts
-at the measured arm pose, including when it interrupts another gesture. The
-gripper keeps its current command. When the gesture ends, the controller plans
-a smooth path from the new pose directly to the unfinished waypoint. It keeps
-the remaining step time or lengthens it to stay within the joint speed limit.
-Only a planned home step commands home. The arrow buttons simulate sound
-directions. No microphone or physical robot is involved.
+**Sound** arrow or any expression.
+
+During a scan, **Listen** freezes the task clock and raises the gripper from
+the current position to the predefined attention pose. Only then does the
+2.3-second listening gesture begin. The arm lowers back to the paused scan
+position before continuing the same step. Each transition starts at the
+measured joint angles and preserves the jaw command. Another reaction during
+the return keeps the original scan position.
+
+Each button uses its clip's first keyframe as its starting pose. The current
+clips all start at `ATTEND` in [edbot/reactions.py](edbot/reactions.py).
+The arrow buttons simulate sound directions. No microphone or physical robot
+is involved.
 
 For the two lift instructions, run `bash setup_yolo.sh` once before starting
 Isaac with the default lunch scene. **Lift the mug** and **Lift the can** use a
@@ -80,6 +86,9 @@ The simulation hold supplies no hardware emergency protection.
 Reaction mode exposes `POST /event` instead of the manual `/target` endpoint.
 Use `GET /state` to inspect available `instructions`, the current `routine` and
 step, selected `reaction`, measured pose, `protected` flag and `queued` cue.
+The `reaction_phase` field is `entering` while moving into the gesture,
+`performing` during playback, `returning` while rejoining the task, and
+`null` outside a reaction.
 A second instruction is ignored while a task is active.
 
 ```bash

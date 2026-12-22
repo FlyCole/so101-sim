@@ -48,7 +48,7 @@ def validate_command(event, options):
 
 
 class Routine:
-    """Keep the unfinished waypoint and replan from each reaction endpoint."""
+    """Keep the task path and its clock frozen until the arm rejoins it."""
     def __init__(self, key):
         self.key = key
         if key == "reset":
@@ -61,7 +61,7 @@ class Routine:
         self.index = self.cuts = 0
         self.elapsed = 0.
         self.start = None
-        self.reacquire = False
+        self.resume_pose = None
         self.status = "running"
         self.message = ""
         self.cues = TOUR_CUES.copy() if key == "tour" else {}
@@ -83,22 +83,18 @@ class Routine:
         if self.status == "running" and self.elapsed >= .7:
             return self.cues.pop(self.index, None)
 
-    def pause(self):
+    def pause(self, pose):
         if self.status != "paused":
             self.status = "paused"
             self.cuts += 1
+        # Another reaction during the return must keep the original task pose.
+        if pose is not None and self.resume_pose is None:
+            self.resume_pose = pose[:5]
 
-    def advance(self, motion, dt, picker, actual=None):
+    def advance(self, motion, dt, picker):
+        self.status = "running"
         stage = self.step
-        if self.status == "paused":
-            # Continue toward the same goal. Never command the interrupted
-            # setpoint as a waypoint or rewind progress on this step.
-            self.status = "resuming"
-            self.start = None
-            self.message = ""
-            self.reacquire = bool(stage.prompt and not picker.locked)
-        if stage.prompt and not self.reacquire:
-            self.status = "running"
+        if stage.prompt:
             # The picker owns the drives during this stage. A paused observation
             # is discarded and taken again when the arm is back in position.
             done, error = picker.tick(stage.prompt)
@@ -112,27 +108,14 @@ class Routine:
             self.message = ""
             q = None
         else:
-            target = VIEW.pose if self.reacquire else stage.pose
             if self.start is None:
-                # Use measured arm angles at the handoff, preserving jaw drive.
                 self.start = motion.q.copy()
-                if actual is not None:
-                    self.start[:5] = actual[:5]
-                self.since = self.elapsed
-                distance = max(abs(a-b) for a, b in zip(self.start, target))
-                # A half cosine peaks at pi/2 times the average speed. Retiming
-                # the remainder avoids rushing a large, late interruption.
-                self.duration = max(.35, stage.seconds - self.elapsed, pi*distance/(2*70))
+                distance = max(abs(a-b) for a, b in zip(self.start, stage.pose))
+                self.duration = max(stage.seconds, pi*distance/(2*70))
             self.elapsed += dt
-            t = self.elapsed - self.since
-            if self.status == "resuming" and t >= .25:
-                self.status = "running"
-            w = .5 - .5*cos(pi*min(t/self.duration, 1.))
-            q = motion.step([a + w*(b-a) for a, b in zip(self.start, target)], dt)
-            if t < self.duration or max(abs(a-b) for a, b in zip(q, target)) > .15:
-                return q
-            if self.reacquire:
-                self.reacquire = False
+            w = .5 - .5*cos(pi*min(self.elapsed/self.duration, 1.))
+            q = motion.step([a + w*(b-a) for a, b in zip(self.start, stage.pose)], dt)
+            if self.elapsed < self.duration or max(abs(a-b) for a, b in zip(q, stage.pose)) > .15:
                 return q
         if self.index + 1 == len(self.path):
             self.status = "complete"

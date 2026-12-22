@@ -1,6 +1,6 @@
 import unittest
 
-from edbot.reactions import REST
+from edbot.reactions import ATTEND, CLIPS, REST
 from edbot.tasks import instructions, validate_command
 from reaction_sim import Session
 
@@ -52,92 +52,136 @@ class Tasks(unittest.TestCase):
         for _ in range(round(seconds / self.s.dt)):
             self.s.advance([])
 
-    def test_gesture_is_relative_then_moves_directly_to_waypoint(self):
+    def wait_phase(self, phase, timeout=4):
+        for _ in range(round(timeout / self.s.dt)):
+            if self.s.phase == phase:
+                return
+            old = self.s.arm.hold()
+            self.s.advance([])
+            delta = max(abs(a-b) for a, b in zip(old, self.s.arm.target))
+            self.assertLessEqual(delta, 80*self.s.dt + 1e-6)
+        self.fail(f"Expected {phase}, got {self.s.phase}")
+
+    def test_raise_listen_lower_and_continue_scan(self):
         self.send("run", id="scan")
         self.advance(2.65)
         r = self.s.routine
-        pose, elapsed = self.s.arm.hold(), r.elapsed
-        self.assertLess(pose[0], -8)  # well away from the neutral pose
-        self.send("sound_left")
-        self.assertEqual(self.s.arm.hold(), pose)
-        self.advance(2.58)
-        self.assertEqual(r.elapsed, elapsed)
-        end = self.s.arm.hold()
-        self.assertAlmostEqual(end[0], pose[0]-29, delta=.3)
-        self.assertEqual(end[1:3], pose[1:3])
-        self.assertEqual(end[5], pose[5])
-        # The next target (-29) is between the end of the gesture (~-41)
-        # and the interrupted pose (~-12). Returning to the latter is wrong.
-        self.assertLess(end[0], -29)
-        for _ in range(1000):
-            if r.index != 1:
-                break
-            self.s.advance([])
-            self.assertLessEqual(self.s.arm.target[0], -28.99)
-        self.assertEqual(r.index, 2)
+        pose, cursor = self.s.arm.hold(), (r.index, r.elapsed)
+        self.assertGreater(pose[3], 80)
+        self.send("listen")
+        self.assertEqual(self.s.arm.target, pose)
+        self.assertEqual(self.s.phase, "entering")
+        self.wait_phase("performing")
+        for q, target in zip(self.s.arm.target, ATTEND):
+            self.assertAlmostEqual(q, target, delta=.26)
+        start = self.s.arm.steps
+        self.advance(1.1)
+        self.assertGreater(self.s.arm.target[4], 17)
+        self.wait_phase("returning")
+        self.assertAlmostEqual((self.s.arm.steps-start)*self.s.dt, CLIPS["listen"][-1][0], delta=.006)
+        self.assertEqual((r.index, r.elapsed), cursor)
+        self.assertEqual(r.status, "resuming")
+        self.wait_phase(None)
+        for q, target in zip(self.s.arm.target, pose):
+            self.assertAlmostEqual(q, target, delta=.3)
+        self.assertAlmostEqual(r.elapsed, cursor[1]+self.s.dt)
+        self.advance(.4)
+        self.assertLess(self.s.arm.target[0], pose[0]-3)
         self.advance(10)
         self.assertEqual((r.status, r.cuts), ("complete", 1))
 
-    def test_retrigger_and_interruption_during_resume(self):
+    def test_reaction_during_return_keeps_original_scan_pose(self):
         self.send("run", id="scan")
         self.advance(2.5)
+        pose = self.s.arm.hold()
         r = self.s.routine
-        for cue in ("listen", "sound_right", "sound_right", "agree"):
-            current = self.s.arm.hold()
-            self.send(cue)
-            self.assertEqual(self.s.gesture.anchor, current[:5])
-            self.assertEqual(self.s.arm.target, current)
-            self.advance(.85)
-        self.advance(1.35)
-        self.assertEqual(r.status, "resuming")
-        self.assertEqual(r.index, 1)
-        self.assertGreater(r.elapsed, r.since)
-        here = self.s.arm.hold()
         self.send("listen")
-        self.assertEqual(self.s.gesture.anchor, here[:5])
-        self.advance(14)
+        self.wait_phase("performing")
+        self.wait_phase("returning")
+        self.advance(.7)
+        midway = self.s.arm.hold()
+        self.assertTrue(10 < midway[3] < 80)
+        self.send("sound_right")
+        self.assertEqual(self.s.transition.start, midway[:5])
+        self.assertEqual(r.resume_pose, pose[:5])
+        self.wait_phase("performing")
+        self.advance(1.45)
+        self.assertGreater(self.s.arm.target[0], 30)
+        self.wait_phase("returning")
+        self.wait_phase(None)
+        for q, target in zip(self.s.arm.target, pose):
+            self.assertAlmostEqual(q, target, delta=.4)
+        self.advance(12)
         self.assertEqual((r.status, r.cuts), ("complete", 2))
 
-    def test_measured_angles_and_slew_limit_at_both_handoffs(self):
-        self.send("run", id="scan")
-        self.advance(2.8)
+    def test_clip_waits_for_measured_pose_and_preserves_jaw(self):
+        self.send("run", id="grip")
+        self.advance(4.5)
         arm = self.s.arm
         measured = arm.hold()
         measured[1] += 1.5
         arm.sample = lambda: {"actual": measured.copy()}
-        old = arm.hold()
-        self.send("wake")
-        self.assertEqual(self.s.gesture.anchor, measured[:5])
-        for _ in range(310):
-            self.assertLessEqual(max(abs(a-b) for a, b in zip(old, arm.target)), .40001)
-            old = arm.hold()
-            measured[:] = old
-            measured[2] -= .5
-            self.s.advance([])
-            if self.s.routine.status == "resuming":
-                break
-        self.assertEqual(self.s.routine.status, "resuming")
-        self.assertEqual(self.s.routine.start[:5], measured[:5])
-        self.assertLessEqual(max(abs(a-b) for a, b in zip(old, arm.target)), .40001)
+        self.send("agree")
+        self.assertEqual(self.s.transition.start, measured[:5])
+        self.advance(3.5)  # longer than the entire nod
+        self.assertEqual(self.s.phase, "entering")
+        self.assertIsNone(self.s.brain.onset)
+        self.assertEqual(arm.target[5], measured[5])
+        measured[:5] = ATTEND
+        self.wait_phase("performing")
+        self.advance(.95)
+        self.assertGreater(arm.target[3], 21)
+        self.assertEqual(arm.target[5], measured[5])
 
-    def test_speaker_and_hand_anchor_at_current_pose(self):
+    def test_new_clip_during_entry_runs_only_latest_clip(self):
+        self.send("run", id="scan")
+        self.advance(2.5)
+        self.send("listen")
+        self.advance(.4)
+        self.send("sound_left")
+        self.wait_phase("performing")
+        self.assertEqual(self.s.mode, "sound_left")
+        self.assertEqual(self.s.routine.cuts, 1)
+        self.advance(1.5)
+        self.assertLess(self.s.arm.target[0], -30)
+        self.wait_phase("returning")
+        self.wait_phase(None)
+        self.assertEqual(self.s.routine.index, 1)
+
+    def test_speaker_and_hand_share_attention_pose(self):
         self.send("run", id="grip")
         self.advance(4.3)
-        pose = self.s.arm.hold()
+        jaw = self.s.arm.target[5]
         self.send("speaking")
-        self.send("face", x=.6, y=.5)
-        self.advance(.45)
-        self.assertEqual(self.s.gesture.anchor, pose[:5])
-        self.assertAlmostEqual(self.s.arm.target[4], pose[4])
+        self.wait_phase("performing")
+        self.assertLess(abs(self.s.arm.target[4]), 1.)
         for _ in range(5):
             self.send("point", x=.4, y=.6)
             self.advance(.1)
         self.assertEqual(self.s.mode, "follow_hand")
-        self.assertEqual(self.s.arm.target[5], pose[5])
+        self.assertEqual(self.s.arm.target[5], jaw)
         self.send("lost")
         self.send("quiet")
+        self.wait_phase("returning")
+        self.wait_phase(None)
         self.advance(7)
         self.assertEqual(self.s.routine.status, "complete")
+
+    def test_stop_during_entry_never_plays_stale_reaction(self):
+        self.send("run", id="scan")
+        self.advance(2.5)
+        pose = self.s.arm.hold()
+        self.send("listen")
+        self.advance(.75)
+        self.send("stop")
+        hold = self.s.arm.hold()
+        self.advance(4)
+        self.assertEqual(self.s.arm.target, hold)
+        self.send("resume")
+        self.assertEqual(self.s.phase, "returning")
+        self.wait_phase(None)
+        self.assertAlmostEqual(self.s.arm.target[3], pose[3], delta=.3)
+        self.assertEqual(self.s.mode, "instruction")
 
     def test_pause_gripper_for_speech_and_cancel(self):
         self.send("run", id="grip")
@@ -158,7 +202,7 @@ class Tasks(unittest.TestCase):
     def test_tour_delivers_both_cues_and_completes(self):
         self.send("run", id="tour")
         seen = set()
-        for _ in range(6400):
+        for _ in range(7200):
             self.s.advance([])
             seen.add(self.s.mode)
         self.assertTrue({"listen", "sound_right", "instruction"} <= seen)
@@ -197,7 +241,7 @@ class Tasks(unittest.TestCase):
         self.s.picker.released = True
         self.advance(.1)
         self.assertEqual(self.s.mode, "sound_right")
-        self.advance(8)
+        self.advance(12)
         self.assertEqual(self.s.routine.status, "complete")
 
     def test_blocked_pick_stays_stopped(self):

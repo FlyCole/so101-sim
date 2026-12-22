@@ -78,10 +78,10 @@ class Reactions:
             self.hand = None
         if self.face and now - self.face[0] > .5 + 1e-9:
             self.face = None
-        if self.clip and now - self.onset >= CLIPS[self.clip][-1][0]:
+        if self.clip and self.onset is not None and now - self.onset >= CLIPS[self.clip][-1][0]:
             self.clip = None
 
-    def event(self, event, now):
+    def event(self, event, now, *, wait_for_pose=False):
         validate(event)
         self.expire(now)
         name = event["event"]
@@ -108,7 +108,10 @@ class Reactions:
                 self.clip = None
         elif not self.speaking and not self.following():
             if name != "wake" or not self.clip:
-                self.clip, self.onset = name, now
+                # During interactive playback, frame zero is the approach
+                # target. The full clip starts only after the arm gets there.
+                self.clip = name
+                self.onset = None if wait_for_pose else now
 
     def tick(self, now):
         self.expire(now)
@@ -123,7 +126,7 @@ class Reactions:
             return name, ((x - .5) * 64, -32, 15, 5 + (y - .5) * 50, 0)
         if name == "idle":
             return name, (1.8 * sin(now * .85), -35, 22, 42 + 1.5 * sin(now * 1.7), 0)
-        t = now - self.onset
+        t = 0. if self.onset is None else now - self.onset
         frames = CLIPS[self.clip]
         for a, b in zip(frames, frames[1:]):
             if t <= b[0]:
@@ -133,29 +136,27 @@ class Reactions:
         raise RuntimeError("Unreachable clip time")
 
 
-# Apply expression offsets in the interrupted arm's joint frame. A modest
-# upward wrist tilt makes room for nods even near the downward travel limit.
-TILT = {"wake": 28, "listen": 13, "listening": 13, "follow_hand": 10,
-        "sound_left": 12, "sound_right": 12, "agree": 14}
-DEFAULT_TILT = 8
-ENTRY_TIME = .45
+class Transition:
+    """Move the five arm joints together, with a smooth start and finish."""
+    def __init__(self, actual, target):
+        self.start = actual[:5]
+        self.target = tuple(target[:5])
+        self.elapsed = 0.
+        distance = max(abs(a-b) for a, b in zip(self.start, self.target))
+        # Peak speed of a half cosine is pi/2 times its mean speed.
+        self.duration = max(.18, pi*distance/(2*75))
 
-
-class Gesture:
-    """One fixed origin per cue, including when a cue interrupts another."""
-    def __init__(self, key, now, actual):
-        self.key = key
-        self.start = now
-        self.anchor = actual[:5]
-
-    def target(self, goal, now):
-        # The original clips are authored about ATTEND. Remove that bias,
-        # retain their timing and direction and start with zero displacement.
-        delta = [a-b for a, b in zip(goal, ATTEND)]
-        delta[3] -= TILT.get(self.key[0], DEFAULT_TILT)
-        u = min(1., (now-self.start)/ENTRY_TIME)
-        weight = .5 - .5*cos(pi*u)
-        return [a + weight*d for a, d in zip(self.anchor, delta)]
+    def step(self, motion, actual, dt):
+        w = .5 - .5*cos(pi*min(1., self.elapsed/self.duration))
+        goal = [a + w*(b-a) for a, b in zip(self.start, self.target)]
+        q = motion.step(goal, dt)
+        # A lagging joint must not consume gesture time. The jaw may be
+        # stalled against an object and does not participate in the motion.
+        settled = (self.elapsed >= self.duration and
+                   all(abs(a-b) < .25 and abs(c-b) < 2.
+                       for a, b, c in zip(q, self.target, actual)))
+        self.elapsed += dt
+        return q, settled
 
 
 class Motion:

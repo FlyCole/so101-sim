@@ -1,7 +1,7 @@
 """Bridge from the portable controller to the simulated articulation."""
 import json
 
-from edbot.reactions import CLIPS, Gesture, Motion, Reactions
+from edbot.reactions import ATTEND, CLIPS, Motion, Reactions, Transition
 from edbot.scene import DURATION, script
 from edbot.tasks import Routine, instructions
 
@@ -14,7 +14,7 @@ class Session:
         self.motion = Motion(arm.target, arm.limits)
         self.demo = self.routine = self.pending = None
         self.mode = "idle"
-        self.gesture = None
+        self.transition = self.phase = None
 
     @property
     def busy(self):
@@ -57,7 +57,70 @@ class Session:
                 if self.picker and self.picker.action:
                     self.picker.cancel()
                 self.routine = self.pending = None
-            self.brain.event(event, now)
+            self.brain.event(event, now, wait_for_pose=True)
+
+    def move_to(self, phase, target):
+        actual = self.arm.sample()["actual"]
+        if self.phase != phase or self.transition is None or self.transition.target != tuple(target):
+            self.motion.q = self.arm.hold()
+            self.transition = Transition(actual, target)
+        self.phase = phase
+        command, arrived = self.transition.step(self.motion, actual, self.dt)
+        self.arm.command(command)
+        if arrived:
+            self.transition = None
+        return arrived
+
+    def run_task(self, now):
+        task = self.routine
+        if task.resume_pose is not None:
+            task.status = "resuming"
+            if self.move_to("returning", task.resume_pose):
+                task.resume_pose = None
+            return "instruction"
+
+        self.phase = self.transition = None
+        was_protected = self.protected
+        target = task.advance(self.motion, self.dt, self.picker)
+        if was_protected and task.status == "failed":
+            # A blocked approach must never turn into a queued gesture.
+            self.event({"event": "stop"}, now)
+            self.arm.command(self.arm.hold())
+        if target is None:
+            self.motion.q = self.arm.hold()
+        else:
+            self.arm.command(target)
+        return "stopped" if self.brain.stopped else "instruction"
+
+    def react(self, mode, goal, now):
+        if self.busy and (self.routine.status != "paused" or
+                          (goal is not None and self.routine.resume_pose is None)):
+            self.motion.q = self.arm.hold()
+            # Manual holds stay in place and need no trip back to the task.
+            self.routine.pause(self.motion.q if goal is not None else None)
+            if self.picker:
+                self.picker.pause()
+        if goal is None:
+            self.transition = self.phase = None
+            if mode != self.mode:
+                self.motion.q = self.arm.hold()
+                self.arm.command(self.motion.q.copy())
+            return
+
+        clip = mode in CLIPS
+        tracking = mode in ("listening", "follow_hand")
+        if clip and self.brain.onset is None:
+            if self.move_to("entering", goal):
+                self.brain.onset = now
+                self.phase = "performing"
+        elif self.busy and tracking and (self.phase == "entering" or
+                                         self.mode not in ("listening", "follow_hand")):
+            if self.move_to("entering", ATTEND):
+                self.phase = "performing"
+        else:
+            self.transition = None
+            self.phase = "performing" if clip or tracking else None
+            self.arm.command(self.motion.step(goal, self.dt))
 
     def advance(self, events):
         arm = self.arm
@@ -77,49 +140,19 @@ class Session:
         if self.busy and mode == "idle":
             cue = self.routine.cue()
             if cue:
-                self.brain.event({"event": cue}, now)
+                self.brain.event({"event": cue}, now, wait_for_pose=True)
                 mode, goal = self.brain.tick(now)
 
         if self.busy and mode == "idle":
-            was_protected = self.protected
-            self.gesture = None
-            actual = arm.sample()["actual"] if self.routine.status == "paused" else None
-            target = self.routine.advance(self.motion, self.dt, self.picker, actual)
-            if was_protected and self.routine.status == "failed":
-                # A blocked approach must never turn into a queued gesture.
-                self.event({"event": "stop"}, now)
-                arm.command(arm.hold())
-            if target is None:
-                self.motion.q = arm.hold()
-            else:
-                arm.command(target)
-            mode = "stopped" if self.brain.stopped else "instruction"
+            mode = self.run_task(now)
         else:
-            if self.busy and self.routine.status != "paused":
-                self.motion.q = arm.hold()
-                self.routine.pause()
-                if self.picker:
-                    self.picker.pause()
-            relative = mode in CLIPS or (self.busy and mode in ("listening", "follow_hand"))
-            if relative and self.demo is None:
-                key = mode, self.brain.onset if mode in CLIPS else None
-                if self.gesture is None or self.gesture.key != key:
-                    # anchor once, not every tick: repeated feedback would drift
-                    self.motion.q = arm.hold()
-                    self.gesture = Gesture(key, now, arm.sample()["actual"])
-                goal = self.gesture.target(goal, now)
-            else:
-                self.gesture = None
-            if goal is not None:
-                arm.command(self.motion.step(goal, self.dt))
-            elif mode != self.mode:
-                self.motion.q = arm.hold()
-                arm.command(self.motion.q.copy())
+            self.react(mode, goal, now)
         self.mode = mode
         arm.step()
 
     def state(self):
-        return dict(self.arm.sample(), reaction=self.mode, demo=self.demo is not None,
+        return dict(self.arm.sample(), reaction=self.mode, reaction_phase=self.phase,
+                    demo=self.demo is not None,
                     stopped=self.brain.stopped, task=self.brain.task, instructions=self.options,
                     routine=self.routine.state() if self.routine else None,
                     protected=self.protected, queued=self.pending and self.pending["event"])

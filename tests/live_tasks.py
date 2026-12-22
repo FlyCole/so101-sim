@@ -15,39 +15,43 @@ def wait_for(predicate, timeout=6):
     raise AssertionError((s["reaction"], s["routine"], s["queued"]))
 
 
-def status(name, timeout=6):
+def status(name, timeout=10):
     return wait_for(lambda s: s["routine"] and s["routine"]["status"] == name, timeout)
+
+
+def tip_height(s):
+    # The nominal pinch point is 83 mm along the gripper link's local -Z.
+    _, _, z, _, qx, qy, _ = s["poses"][5]
+    return z - .083*(1 - 2*(qx*qx + qy*qy))
 
 
 def scan():
     post("run", id="scan")
     status("running")
-    moving = wait_for(lambda s: s["routine"]["number"] == 2 and s["actual"][0] < -10)
-    post("sound_left")
-    paused = status("paused")
-    assert paused["reaction"] == "sound_left"
-    resumed = status("resuming")
-    # The reaction should turn another 29 degrees from the interrupted pan,
-    # with no intervening trip through the default viewing posture.
-    assert abs(resumed["actual"][0] - moving["actual"][0] + 29) < 3, resumed["actual"]
-    assert abs(resumed["actual"][1] - moving["actual"][1]) < 1.
-    assert status("running")["routine"]["number"] == 2
+    wait_for(lambda s: s["routine"]["number"] == 2 and s["actual"][0] < -10)
     post("listen")
-    second = status("paused")
-    assert second["reaction"] == "listen"
-    after = status("resuming")
-    assert abs(second["actual"][0] - after["actual"][0]) < 2
-    print("Scan pan before, after sound, after listen (degrees)",
-          [round(s["actual"][0], 1) for s in (moving, resumed, after)])
-    end = time.monotonic() + 4
-    while time.monotonic() < end:
-        state = read()
-        if state["routine"]["number"] != 2:
-            break
-        # Go from the end of the gesture straight to -29, never back to -10.
-        assert state["target"][0] <= -28.95, state["target"]
-        time.sleep(.025)
-    assert state["routine"]["number"] == 3
+    low = wait_for(lambda s: s["reaction_phase"] == "entering")
+    assert low["routine"]["status"] == "paused"
+    high = wait_for(lambda s: s["reaction_phase"] == "performing")
+    assert high["reaction"] == "listen"
+    assert tip_height(high) - tip_height(low) > .16
+    assert abs(high["actual"][4]) < 2, high["actual"]
+    tilted = wait_for(lambda s: s["actual"][4] > 15)
+    assert tilted["reaction_phase"] == "performing"
+    leaving = wait_for(lambda s: s["reaction_phase"] == "returning")
+    assert 2.2 <= (leaving["step"] - high["step"])/200 <= 2.4
+    back = status("running")
+    assert back["routine"]["number"] == low["routine"]["number"]
+    assert max(abs(a-b) for a, b in zip(back["actual"], low["actual"])) < 2
+    assert abs(tip_height(back) - tip_height(low)) < .005
+    print("Pinch height (mm), scan / ready / listening / scan",
+          [round(tip_height(s)*1000, 1) for s in (low, high, tilted, back)])
+    wait_for(lambda s: s["actual"][0] < low["actual"][0]-4)
+    post("sound_left")
+    status("paused")
+    turned = wait_for(lambda s: s["reaction_phase"] == "performing" and s["actual"][0] < -30)
+    assert tip_height(turned) > .24
+    status("running")
     assert status("complete", 15)["routine"]["interruptions"] == 2
     print("Scan resumed twice and finished")
 
