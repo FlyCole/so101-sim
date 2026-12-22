@@ -1,7 +1,7 @@
 """Bridge from the portable controller to the simulated articulation."""
 import json
 
-from edbot.reactions import CLIPS, Motion, Reactions
+from edbot.reactions import CLIPS, Gesture, Motion, Reactions
 from edbot.scene import DURATION, script
 from edbot.tasks import Routine, instructions
 
@@ -14,6 +14,7 @@ class Session:
         self.motion = Motion(arm.target, arm.limits)
         self.demo = self.routine = self.pending = None
         self.mode = "idle"
+        self.gesture = None
 
     @property
     def busy(self):
@@ -81,7 +82,9 @@ class Session:
 
         if self.busy and mode == "idle":
             was_protected = self.protected
-            target = self.routine.advance(self.motion, self.dt, self.picker)
+            self.gesture = None
+            actual = arm.sample()["actual"] if self.routine.status == "paused" else None
+            target = self.routine.advance(self.motion, self.dt, self.picker, actual)
             if was_protected and self.routine.status == "failed":
                 # A blocked approach must never turn into a queued gesture.
                 self.event({"event": "stop"}, now)
@@ -94,9 +97,19 @@ class Session:
         else:
             if self.busy and self.routine.status != "paused":
                 self.motion.q = arm.hold()
-                self.routine.pause(self.motion.q)
+                self.routine.pause()
                 if self.picker:
                     self.picker.pause()
+            relative = mode in CLIPS or (self.busy and mode in ("listening", "follow_hand"))
+            if relative and self.demo is None:
+                key = mode, self.brain.onset if mode in CLIPS else None
+                if self.gesture is None or self.gesture.key != key:
+                    # anchor once, not every tick: repeated feedback would drift
+                    self.motion.q = arm.hold()
+                    self.gesture = Gesture(key, now, arm.sample()["actual"])
+                goal = self.gesture.target(goal, now)
+            else:
+                self.gesture = None
             if goal is not None:
                 arm.command(self.motion.step(goal, self.dt))
             elif mode != self.mode:

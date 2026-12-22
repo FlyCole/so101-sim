@@ -133,8 +133,33 @@ class Reactions:
         raise RuntimeError("Unreachable clip time")
 
 
+# Apply expression offsets in the interrupted arm's joint frame. A modest
+# upward wrist tilt makes room for nods even near the downward travel limit.
+TILT = {"wake": 28, "listen": 13, "listening": 13, "follow_hand": 10,
+        "sound_left": 12, "sound_right": 12, "agree": 14}
+DEFAULT_TILT = 8
+ENTRY_TIME = .45
+
+
+class Gesture:
+    """One fixed origin per cue, including when a cue interrupts another."""
+    def __init__(self, key, now, actual):
+        self.key = key
+        self.start = now
+        self.anchor = actual[:5]
+
+    def target(self, goal, now):
+        # The original clips are authored about ATTEND. Remove that bias,
+        # retain their timing and direction and start with zero displacement.
+        delta = [a-b for a, b in zip(goal, ATTEND)]
+        delta[3] -= TILT.get(self.key[0], DEFAULT_TILT)
+        u = min(1., (now-self.start)/ENTRY_TIME)
+        weight = .5 - .5*cos(pi*u)
+        return [a + weight*d for a, d in zip(self.anchor, delta)]
+
+
 class Motion:
-    """Slew-limited, low-pass joint targets. Never alter the jaw command."""
+    """Slew-limited, low-pass joint targets. Five-angle gestures preserve the jaw command."""
     def __init__(self, initial, limits):
         self.q = list(initial)
         self.limits = limits

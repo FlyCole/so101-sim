@@ -78,6 +78,9 @@ class Arm:
     def step(self):
         self.steps += 1
 
+    def sample(self):
+        return {"actual": self.target.copy()}
+
     def hold(self):
         return self.target.copy()
 

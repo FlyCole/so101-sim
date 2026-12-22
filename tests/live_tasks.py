@@ -22,13 +22,32 @@ def status(name, timeout=6):
 def scan():
     post("run", id="scan")
     status("running")
-    wait_for(lambda s: s["routine"]["number"] == 2)
-    for cue in ("listen", "sound_left"):
-        post(cue)
-        paused = status("paused")
-        assert paused["reaction"] == cue
-        status("resuming")
-        assert status("running")["routine"]["number"] == paused["routine"]["number"]
+    moving = wait_for(lambda s: s["routine"]["number"] == 2 and s["actual"][0] < -10)
+    post("sound_left")
+    paused = status("paused")
+    assert paused["reaction"] == "sound_left"
+    resumed = status("resuming")
+    # The reaction should turn another 29 degrees from the interrupted pan,
+    # with no intervening trip through the default viewing posture.
+    assert abs(resumed["actual"][0] - moving["actual"][0] + 29) < 3, resumed["actual"]
+    assert abs(resumed["actual"][1] - moving["actual"][1]) < 1.
+    assert status("running")["routine"]["number"] == 2
+    post("listen")
+    second = status("paused")
+    assert second["reaction"] == "listen"
+    after = status("resuming")
+    assert abs(second["actual"][0] - after["actual"][0]) < 2
+    print("Scan pan before, after sound, after listen (degrees)",
+          [round(s["actual"][0], 1) for s in (moving, resumed, after)])
+    end = time.monotonic() + 4
+    while time.monotonic() < end:
+        state = read()
+        if state["routine"]["number"] != 2:
+            break
+        # Go from the end of the gesture straight to -29, never back to -10.
+        assert state["target"][0] <= -28.95, state["target"]
+        time.sleep(.025)
+    assert state["routine"]["number"] == 3
     assert status("complete", 15)["routine"]["interruptions"] == 2
     print("Scan resumed twice and finished")
 

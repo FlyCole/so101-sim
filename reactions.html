@@ -135,7 +135,7 @@ function renderTask(){
     if(r.status==='complete')text='Finished · '+r.interruptions+' interruption'+(r.interruptions===1?'':'s');
     else if(state.queued)text+=' · '+names[state.queued]+' queued until release';
     else if(r.status==='paused')text+=locked?' · Waiting for release':' · Continues after reaction';
-    else if(r.status==='resuming')text+=' · Returning to saved pose';
+    else if(r.status==='resuming')text+=' · Continuing from current pose';
     else if(r.detail)text+=' · '+r.detail;
     if(state.protected&&!state.queued&&!locked)text+=' · Reactions wait for release';
   }
@@ -146,7 +146,7 @@ function renderTask(){
     for(let i=0;i<(r?.total||0);i++)track.append(document.createElement('i'));
   }
   if(r)Array.from(track.children).forEach((el,i)=>el.className=i+1<r.number||r.status==='complete'?'done':i+1===r.number?'now':'');
-  if(state.reaction==='instruction')$('behavior').textContent=r.status==='resuming'?'Returning to task':r.detail||r.stage;
+  if(state.reaction==='instruction')$('behavior').textContent=r.status==='resuming'?'Continuing task':r.detail||r.stage;
   if(state.reaction==='sound_left')$('behavior').textContent='Finding sound · Left';
   if(state.reaction==='sound_right')$('behavior').textContent='Finding sound · Right';
   if(state.reaction==='listen')$('behavior').textContent='Listening';

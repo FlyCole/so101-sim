@@ -44,15 +44,21 @@ Open [the viewer](http://127.0.0.1:8101/) and click **Run example**. During a
 table scan, the arm pauses to listen, resumes, turns toward a simulated sound
 on the right, finishes scanning and shows the gripper. For manual play, choose
 **Scan the table** or **Show the gripper**, then click **Listen**, either
-**Sound** arrow or any expression. The task clock pauses, the arm blends back
-to its saved pose and the same step continues. The arrow buttons use simulated
+**Sound** arrow or any expression. The task clock pauses. Each gesture starts
+at the measured arm pose, including when it interrupts another gesture. The
+gripper keeps its current command. When the gesture ends, the controller plans
+a smooth path from the new pose directly to the unfinished waypoint. It keeps
+the remaining step time or lengthens it to stay within the joint speed limit.
+Only a planned home step commands home. The arrow buttons simulate sound
 directions. No microphone or physical robot is involved.
 
 For the two lift instructions, run `bash setup_yolo.sh` once before starting
 Isaac with the default lunch scene. **Lift the mug** and **Lift the can** use a
 fresh wrist RGB image, YOLOE mask and calibrated table plane. The arm lifts the
-object, lowers it back and opens the jaw 14 mm above the original pinch height. Interrupting perception discards that
-image. During the approach through retreat the latest button reaction waits
+object, lowers it back and opens the jaw 14 mm above the original pinch height.
+An interruption before the approach discards the old image. After the gesture,
+the arm moves into camera view and captures a fresh image. During the approach
+through retreat the latest button reaction waits
 until the gripper clears the object. Live tracking samples expire instead of
 replaying. **Reset table** restores the initial object poses. A scan is a motion
 routine. Only the lift tasks run detection.
