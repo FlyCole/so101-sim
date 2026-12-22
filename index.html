@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SO-101 · Isaac control</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#202730;font:15px system-ui,sans-serif}
+main{max-width:1410px;margin:auto;padding:0 4vw 25px}
+header,.row,.actions,.viewbar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{height:84px}header svg{vertical-align:middle;margin-right:10px}header strong{font-size:20px;letter-spacing:-.7px}
+small,.mono,output{font:13px ui-monospace,monospace}small{color:#57616b}
+#status{color:#187265}.offline{color:#b42720!important}
+section{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px}
+aside,figure{background:white;border:1px solid #dce0e4;border-radius:18px;margin:0;overflow:hidden}
+figure{display:flex;flex-direction:column;justify-content:space-between;background:#edf0f2}
+.viewbar{padding:19px 23px;flex-wrap:wrap}h1,h2{margin:0;font-size:20px;letter-spacing:-.6px}h1{font-size:25px}
+#screen{display:block;width:100%;aspect-ratio:1000/760;touch-action:none;cursor:grab;object-fit:contain;max-height:65vh}
+#screen:active{cursor:grabbing}
+aside{padding:24px;display:flex;flex-direction:column;justify-content:space-between}
+.actions{margin:22px 0 24px;flex-wrap:wrap}
+button{font:600 14px system-ui;padding:10px 14px;border:1px solid #d4d9dd;border-radius:9px;color:inherit;background:white;cursor:pointer}
+button:hover{background:#f6f7f8;border-color:#9da6af}button:active{transform:translateY(1px)}
+#demo{color:white;background:#202730;border-color:#202730;flex:1}#demo:hover{background:#36414a}
+#demo span{color:#ff9b35;margin-right:8px}.row label{font-weight:550}output{color:#65717d}output b{color:#16222d}
+#joints{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:18px}
+input{accent-color:#ec801c;width:100%;margin:10px 0 0;cursor:pointer}
+footer{padding:18px 2px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+@media(max-width:880px){section{grid-template-columns:1fr}header{height:66px}.viewbar{padding:13px 16px}aside{padding:20px}#screen{max-height:45vh}h1{font-size:20px}header strong{font-size:17px}small{font-size:12px}}
+</style>
+<main>
+<header><strong><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="9" fill="#202730"/><path d="M7 26h13m-7 0 5-9-6-7 10-2 3 5m-3-1 3 2 3-3" stroke="#ffa03e" stroke-width="2.5" fill="none" stroke-linejoin="round"/><circle cx="12" cy="10" r="3" fill="white"/><circle cx="18" cy="17" r="3" fill="white"/></svg>RoboArena</strong><small id="status">Connecting…</small></header>
+<section>
+<figure>
+<div class="viewbar"><h1>SO-101 <small> / Follower</small></h1><button id="reset">Reset view</button></div>
+<img id="screen" alt="SO-101 arm · waiting for simulation" draggable="false">
+<div class="viewbar"><small>Drag to orbit · Scroll to zoom</small><small id="step"></small></div>
+</figure>
+<aside>
+<h2>Joint control</h2>
+<div class="actions"><button id="demo"><span>▶</span>Run demo</button><button id="home">Home</button><button id="hold">Hold</button></div>
+<div class="row" style="margin-bottom:18px"><small>JOINT</small><small>TARGET / ACTUAL</small></div>
+<div id="joints"></div>
+</aside>
+</section>
+<footer><small>Isaac Sim 5.0 · Isaac Lab 2.2 · CPU PhysX</small><small>Simulation only · 50 mm grid</small></footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const screenView = byId('screen'), statusLabel=byId('status');
+const home = [0,-35,22,42,0,35], controls=[], readings=[];
+const names=['Shoulder pan','Shoulder lift','Elbow flex','Wrist flex','Wrist roll','Gripper'];
+let actual, queue=[], sending=false, pending, yaw=-63, pitch=22, zoom=1.6, pointer;
+function stopDemo(){
+  queue.forEach(clearTimeout); queue=[];
+  byId('demo').innerHTML='<span>▶</span>Run demo';
+}
+async function send(){
+  pending=controls.map(c=>Number(c.value));
+  if(sending)return;
+  sending=true;
+  try{
+    while(pending){
+      const body=JSON.stringify(pending); pending=null;
+      const res=await fetch('/target',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      if(!res.ok)throw Error();
+    }
+  }catch{stopDemo();statusLabel.textContent='Command failed';}
+  finally{sending=false;}
+}
+function move(pose){controls.forEach((c,i)=>c.value=pose[i]);send();}
+function hold(){stopDemo();move(actual);}
+function setup(state){
+  state.limits.forEach(([lo,hi],i)=>{
+    const block=document.createElement('div');
+    block.innerHTML='<div class="row"><label for="j'+i+'">'+names[i]+'</label><output></output></div>';
+    const c=document.createElement('input');
+    Object.assign(c,{type:'range',id:'j'+i,min:lo,max:hi,step:0.1,value:state.target[i]});
+    c.oninput=()=>{stopDemo();send();};
+    block.append(c); byId('joints').append(block);
+    controls.push(c);readings.push(block.querySelector('output'));
+  });
+  byId('home').onclick=()=>{stopDemo();move(home);};
+  byId('hold').onclick=hold;
+  byId('demo').onclick=()=>{
+    if(queue.length)return hold();
+    byId('demo').innerHTML='<span>Ⅱ</span>Stop demo';
+    const poses=[[32,-12,-8,20,55,72],[-32,-35,35,42,-48,10],home];
+    queue=poses.map((p,i)=>setTimeout(()=>move(p),i*1650));
+    queue.push(setTimeout(stopDemo,4900));
+  };
+}
+function clamp(x,min,max){return Math.max(min,Math.min(max,x));}
+screenView.onpointerdown=e=>{pointer=[e.clientX,e.clientY];screenView.setPointerCapture(e.pointerId);};
+screenView.onpointermove=e=>{
+  if(!pointer)return;
+  yaw=(yaw-(e.clientX-pointer[0])*.45)%360;
+  pitch=clamp(pitch+(e.clientY-pointer[1])*.35,5,89);
+  pointer=[e.clientX,e.clientY];
+};
+screenView.onlostpointercapture=()=>pointer=null;
+screenView.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.5,2.5);};
+byId('reset').onclick=()=>{yaw=-63;pitch=22;zoom=1.6;};
+let lastURL;
+async function refresh(){
+  try{
+    if(!controls.length)setup(await (await fetch('/state')).json());
+    const res=await fetch('/frame?yaw='+yaw+'&pitch='+pitch+'&zoom='+zoom);
+    if(!res.ok)throw Error();
+    const s=JSON.parse(res.headers.get('X-Arm'));
+    if(!sending && !pending && !queue.length && !controls.includes(document.activeElement)){
+      controls.forEach((c,i)=>c.value=s.target[i]);
+    }
+    const url=URL.createObjectURL(await res.blob());
+    screenView.src=url;
+    if(lastURL)URL.revokeObjectURL(lastURL);
+    lastURL=url; actual=s.actual;
+    readings.forEach((o,i)=>{
+      const unit=i===5?'%':'°';
+      o.innerHTML='<b>'+Number(controls[i].value).toFixed(1)+unit+'</b> / '+(Math.abs(actual[i])<.05?0:actual[i]).toFixed(1)+unit;
+    });
+    byId('step').textContent='Step '+s.step.toLocaleString();
+    statusLabel.textContent='● Simulation live';statusLabel.className='';
+    setTimeout(refresh,document.hidden?700:32);
+  }catch{
+    stopDemo();statusLabel.textContent='Disconnected · Retrying';statusLabel.className='offline';
+    setTimeout(refresh,1000);
+  }
+}
+refresh();
+</script>
+</html>

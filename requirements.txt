@@ -1,0 +1,6 @@
+# Extra dependencies for the browser viewer in the Isaac environment
+moderngl==5.12.0
+glcontext==3.0.0
+trimesh==4.5.1
+Pillow==11.3.0
+scipy==1.15.3
