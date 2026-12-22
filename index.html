@@ -16,9 +16,10 @@ aside,figure{background:white;border:1px solid #dce0e4;border-radius:18px;margin
 figure{display:flex;flex-direction:column;justify-content:space-between;background:#edf0f2}
 .viewbar{padding:19px 23px;flex-wrap:wrap}h1,h2{margin:0;font-size:20px;letter-spacing:-.6px}h1{font-size:25px}
 #screen{display:block;width:100%;aspect-ratio:1000/760;touch-action:none;cursor:grab;object-fit:contain;max-height:65vh}
-#screen:active{cursor:grabbing}
+#screen:active{cursor:grabbing}#screen.wrist{cursor:default;touch-action:auto}
+.views{display:flex;gap:6px}.views [aria-pressed=true]{color:white;background:#202730}
 aside{padding:24px;display:flex;flex-direction:column;justify-content:space-between}
-.actions{margin:22px 0 24px;flex-wrap:wrap}
+.actions{margin:22px 0 24px;display:grid;grid-template-columns:1fr 1fr}
 button{font:600 14px system-ui;padding:10px 14px;border:1px solid #d4d9dd;border-radius:9px;color:inherit;background:white;cursor:pointer}
 button:hover{background:#f6f7f8;border-color:#9da6af}button:active{transform:translateY(1px)}
 #demo{color:white;background:#202730;border-color:#202730;flex:1}#demo:hover{background:#36414a}
@@ -32,13 +33,13 @@ footer{padding:18px 2px;display:flex;justify-content:space-between;gap:10px;flex
 <header><strong><svg width="34" height="34" viewBox="0 0 34 34"><rect width="34" height="34" rx="9" fill="#202730"/><path d="M7 26h13m-7 0 5-9-6-7 10-2 3 5m-3-1 3 2 3-3" stroke="#ffa03e" stroke-width="2.5" fill="none" stroke-linejoin="round"/><circle cx="12" cy="10" r="3" fill="white"/><circle cx="18" cy="17" r="3" fill="white"/></svg>RoboArena</strong><small id="status">Connecting…</small></header>
 <section>
 <figure>
-<div class="viewbar"><h1>SO-101 <small> / Follower</small></h1><button id="reset">Reset view</button></div>
+<div class="viewbar"><h1>SO-101 <small> / Follower</small></h1><div class="views"><button id="orbit" aria-pressed="true">Orbit</button><button id="wrist" aria-pressed="false">Wrist camera</button></div></div>
 <img id="screen" alt="SO-101 arm · waiting for simulation" draggable="false">
-<div class="viewbar"><small>Drag to orbit · Scroll to zoom</small><small id="step"></small></div>
+<div class="viewbar"><small id="hint">Drag to orbit · Scroll to zoom</small><button id="reset">Reset view</button><small id="step"></small></div>
 </figure>
 <aside>
 <h2>Joint control</h2>
-<div class="actions"><button id="demo"><span>▶</span>Run demo</button><button id="home">Home</button><button id="hold">Hold</button></div>
+<div class="actions"><button id="demo"><span>▶</span>Run demo</button><button id="down">Look down</button><button id="home">Home</button><button id="hold">Hold</button></div>
 <div class="row" style="margin-bottom:18px"><small>JOINT</small><small>TARGET / ACTUAL</small></div>
 <div id="joints"></div>
 </aside>
@@ -80,6 +81,7 @@ function setup(state){
     block.append(c); byId('joints').append(block);
     controls.push(c);readings.push(block.querySelector('output'));
   });
+  byId('down').onclick=()=>{stopDemo();move([0,-30,28,85,0,35]);selectView(true);};
   byId('home').onclick=()=>{stopDemo();move(home);};
   byId('hold').onclick=hold;
   byId('demo').onclick=()=>{
@@ -91,7 +93,19 @@ function setup(state){
   };
 }
 function clamp(x,min,max){return Math.max(min,Math.min(max,x));}
-screenView.onpointerdown=e=>{pointer=[e.clientX,e.clientY];screenView.setPointerCapture(e.pointerId);};
+let wristView=false;
+function selectView(wrist){
+  wristView=wrist;
+  pointer=null;
+  screenView.classList.toggle('wrist',wrist);
+  byId('wrist').setAttribute('aria-pressed',String(wrist));
+  byId('orbit').setAttribute('aria-pressed',String(!wrist));
+  byId('reset').hidden=wrist;
+  byId('hint').textContent=wrist?'Wrist RGB · 640 × 480':'Drag to orbit · Scroll to zoom';
+}
+byId('wrist').onclick=()=>selectView(true);
+byId('orbit').onclick=()=>selectView(false);
+screenView.onpointerdown=e=>{if(wristView)return;pointer=[e.clientX,e.clientY];screenView.setPointerCapture(e.pointerId);};
 screenView.onpointermove=e=>{
   if(!pointer)return;
   yaw=(yaw-(e.clientX-pointer[0])*.45)%360;
@@ -99,13 +113,13 @@ screenView.onpointermove=e=>{
   pointer=[e.clientX,e.clientY];
 };
 screenView.onlostpointercapture=()=>pointer=null;
-screenView.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.5,2.5);};
+screenView.onwheel=e=>{if(wristView)return;e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.5,2.5);};
 byId('reset').onclick=()=>{yaw=-63;pitch=22;zoom=1.6;};
 let lastURL;
 async function refresh(){
   try{
     if(!controls.length)setup(await (await fetch('/state')).json());
-    const res=await fetch('/frame?yaw='+yaw+'&pitch='+pitch+'&zoom='+zoom);
+    const res=await fetch(wristView?'/wrist.jpg':'/frame?yaw='+yaw+'&pitch='+pitch+'&zoom='+zoom);
     if(!res.ok)throw Error();
     const s=JSON.parse(res.headers.get('X-Arm'));
     if(!sending && !pending && !queue.length && !controls.includes(document.activeElement)){

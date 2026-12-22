@@ -5,18 +5,21 @@ import time
 import traceback
 from pathlib import Path
 
+# Keep the detector independent of Kit's extension paths and native libraries.
+DETECT_PYTHON, DETECT_ENV = sys.executable, os.environ.copy()
 from isaaclab.app import AppLauncher
 
 RUN = Path(os.environ["SO101_RUN"]).resolve()
 MODEL = Path(__file__).resolve().parent / 'third_party/so101/so101_new_calib.urdf'
 JOINTS = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper']
 HOME = [0, -35, 22, 42, 0, 35]
+TABLE_VIEW = [0, -30, 28, 85, 0, 35]
 TEST = [32, -12, -8, 20, 55, 72]
 DT = 1 / 200
 
 NATIVE = '--native' in sys.argv
 launcher = AppLauncher(
-    headless=not NATIVE, enable_cameras=False, multi_gpu=False,
+    headless=not NATIVE, enable_cameras=NATIVE, multi_gpu=False,
     device=('cuda:' + os.getenv('SO101_GPU', '0') if NATIVE else 'cpu'),
     kit_args="--/app/extensions/registryEnabled=false --/app/settings/persistent=false "
              "--/renderer/multiGpu/autoEnable=false "
@@ -25,6 +28,8 @@ launcher = AppLauncher(
              + ("" if NATIVE else "--/renderer/enabled=none"),
 )
 import torch
+import wrist
+import tabletop
 import isaaclab.sim as sim
 from isaaclab.assets import Articulation, ArticulationCfg
 from isaaclab.actuators import ImplicitActuatorCfg
@@ -56,9 +61,24 @@ class Arm:
             init_state=ArticulationCfg.InitialStateCfg(
                 joint_pos=dict(zip(JOINTS, torch.deg2rad(torch.tensor(HOME, dtype=torch.float32)).tolist()))),
             actuators={'servos': ImplicitActuatorCfg(
-                joint_names_expr=['.*'], stiffness=48., damping=1.3, armature=.006,
-                effort_limit_sim=2.5, velocity_limit_sim=3.)},
+                joint_names_expr=['shoulder_.*', 'elbow_flex', 'wrist_.*'], stiffness=48., damping=1.3, armature=.006,
+                effort_limit_sim=2.5, velocity_limit_sim=3.),
+                'jaw': ImplicitActuatorCfg(joint_names_expr=['gripper'], stiffness=3., damping=.15,
+                    armature=.0005, effort_limit_sim=.32, velocity_limit_sim=3.)},
         ))
+        import omni.usd
+        stage = omni.usd.get_context().get_stage()
+        rubber = sim.RigidBodyMaterialCfg(static_friction=2., dynamic_friction=1.6, friction_combine_mode='max')
+        rubber.func('/World/Rubber', rubber)
+        # The URDF importer instances each collision subtree. Make just the
+        # two fingers editable so PhysX can bind the contact material.
+        for finger in ['gripper_link', 'moving_jaw_so101_v1_link']:
+            path = '/World/SO101/' + finger
+            stage.GetPrimAtPath(path + '/collisions').SetInstanceable(False)
+            sim.bind_physics_material(path, '/World/Rubber')
+            sim.modify_collision_properties(path, sim.CollisionPropertiesCfg(contact_offset=.001, rest_offset=0.))
+        self.props = tabletop.spawn_objects()
+        self.wrist = wrist.install(NATIVE)
         self.ctx.reset()
         robot = self.robot
         print('SO101', self.ctx.device, robot.joint_names, robot.body_names)
@@ -70,7 +90,7 @@ class Arm:
         self.limits[-1] = [0., 100.]
         self.drive = robot.data.default_joint_pos.clone()
         robot.write_joint_state_to_sim(self.drive, torch.zeros_like(self.drive))
-        self.command(HOME)
+        self.command(TABLE_VIEW if '--look-down' in sys.argv and '--test' not in sys.argv else HOME)
         self.steps = 0
 
     def command(self, values):
@@ -81,16 +101,21 @@ class Arm:
         self.drive += (self.goal - self.drive).clamp(-1.6 * DT, 1.6 * DT)
         self.robot.set_joint_position_target(self.drive)
         self.robot.write_data_to_sim()
-        self.ctx.step(render=NATIVE and self.steps % 5 == 0)
+        self.ctx.step(render=NATIVE and (self.steps + 1) % 5 == 0)
         self.robot.update(DT)
+        for prop in self.props:
+            prop.update(DT)
         self.steps += 1
+        if self.wrist is not None:
+            self.wrist.update(DT)
 
     def sample(self):
         q = self.robot.data.joint_pos[0].rad2deg()
         poses = self.robot.data.body_link_state_w[0, :, :7]
         if not (torch.isfinite(q).all() and torch.isfinite(poses).all()):
             raise RuntimeError("Non-finite PhysX state")
-        return dict(actual=q.tolist(), target=self.target, poses=poses.tolist(), step=self.steps)
+        props = [prop.data.root_state_w[0, :7].tolist() for prop in self.props]
+        return dict(actual=q.tolist(), target=self.target, poses=poses.tolist(), props=props, step=self.steps)
 
 
 def check(arm):
@@ -106,10 +131,20 @@ def check(arm):
 
 
 def main():
-    arm = Arm()
+    if '--test-grasp' in sys.argv and (not NATIVE or '--test' in sys.argv):
+        raise ValueError('Use --native --test-grasp separately from --test')
     if NATIVE:
+        from detector_client import DetectorClient
         from native import run
-        return run(arm, launcher.app, HOME, TEST, DT, '--test' in sys.argv)
+        detector = DetectorClient(DETECT_PYTHON, DETECT_ENV)
+        try:
+            if '--test' not in sys.argv:
+                detector.start()  # Overlap model warmup with scene construction.
+            return run(Arm(), launcher.app, HOME, TEST, TABLE_VIEW, DT, '--test' in sys.argv,
+                       MODEL, detector, '--test-grasp' in sys.argv)
+        finally:
+            detector.close()
+    arm = Arm()
     if '--test' in sys.argv:
         return check(arm)
     from viewer import Panel

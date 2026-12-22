@@ -9,6 +9,7 @@ from threading import Thread
 from urllib.parse import urlsplit, parse_qs
 
 from display import Display
+import wrist
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -46,6 +47,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
         elif url.path == '/state':
             self.reply(json.dumps(dict(state, limits=panel.limits)).encode())
+        elif url.path == '/wrist.jpg':
+            image = panel.pool.submit(panel.display.draw, state, 'wrist').result()
+            pose = wrist.world_from_camera(state['poses'][panel.display.gripper])
+            self.reply(image, 'image/jpeg', dict(state, world_from_camera=pose.tolist()))
         elif url.path == '/frame':
             try:
                 query = parse_qs(url.query)

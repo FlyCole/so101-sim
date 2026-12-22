@@ -2,7 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 runtime="$PWD/.runtime"
-python="${ISAAC_PYTHON:-$(command -v python || true)}"
+python="${ISAAC_PYTHON:-$runtime/so101-env/bin/python}"
+if [[ ! -x "$python" && -z "${ISAAC_PYTHON:-}" ]]; then
+    python="$(command -v python || true)"
+fi
 if [[ ! -x "$python" ]]; then
     echo 'Activate your Isaac Lab environment or set ISAAC_PYTHON.' >&2
     exit 1
