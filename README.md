@@ -3,7 +3,8 @@
 Control a simulated SO-101 follower with six sliders in NVIDIA Isaac Sim
 or in a local web browser. Run the built-in motion demo, inspect measured
 joint positions, or send joint targets over HTTP. The [EdBot reaction demo](#edbot-reactions)
-adds gesture playback and simulated face and hand tracking.
+adds gesture playback and supports both simulated input and
+[live D455 face and hand tracking](#live-d455-face-and-hand-tracking).
 
 ![SO-101 browser controller](preview.png)
 
@@ -50,7 +51,7 @@ The [py_trees policy](edbot/reactions.py) takes events and monotonic seconds.
 Each tick selects stop, task ownership, hand following, listening, expression
 or idle, in priority order. The [simulation adapter](reaction_sim.py) limits
 target changes to 80 degrees per second and preserves the jaw command.
-The inputs are synthetic. No camera, microphone or servo connection is required.
+The default inputs are synthetic. No camera, microphone or servo connection is required.
 The simulation hold supplies no hardware emergency protection.
 
 Reaction mode exposes `POST /event` instead of the manual `/target` endpoint.
@@ -72,6 +73,39 @@ curl -fsS http://127.0.0.1:8101/event -H 'Content-Type: application/json' -d '{"
 
 Both coordinates range from 0 to 1 with image right and down positive.
 The mapping assumes a fixed front camera and needs calibration for a real mount.
+
+### Live D455 face and hand tracking
+
+Use a Linux desktop with a RealSense D455, Mesa EGL and access to the V4L2
+color device. The camera client expects one D455 color stream at
+`/dev/v4l/by-id/*455*video-index0`. It requests 640 × 480 at 30 fps.
+This mode connects to the local URDF preview. It does not require Isaac.
+
+Start the preview in an environment with `requirements.txt` installed.
+
+```bash
+SO101_PORT=8116 python preview.py
+```
+
+In a second terminal in the same checkout, install the optional camera
+dependencies in a separate environment and start the client.
+
+```bash
+python3.12 -m venv .runtime/cam-env
+.runtime/cam-env/bin/python -m pip install -r requirements-camera.txt
+.runtime/cam-env/bin/python live_rgb.py --port 8116 --seconds 300
+```
+
+The window shows mirrored RGB beside the simulated arm. The largest detected
+face guides the listening pose. Keep a hand visible for 0.4 seconds to
+switch to palm tracking. Move it out of view to return to the face.
+**Space** pauses motion input while the camera stays on. **Q** or **Esc**
+closes the camera. The default session lasts five minutes.
+
+MediaPipe processes frames locally. The client sends only reaction events
+and normalized coordinates to the loopback simulator. It uses no depth or
+microphone input and saves no images. The terminal reports detection counts
+and simulated pan ranges.
 
 ### Test and record
 
