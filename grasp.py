@@ -51,7 +51,7 @@ def kinematics(model):
     return forward
 
 
-def plan(model, limits, mask_file, camera):
+def plan(model, limits, mask_file, camera, *, place_back=False):
     """Validate the complete path before moving. No object poses or depth input."""
     with Image.open(mask_file) as image:
         if image.size != wrist.SIZE:
@@ -93,8 +93,16 @@ def plan(model, limits, mask_file, camera):
         return target.tolist()
 
     points = [pose(z) for z in [.084, .070, .055, .040, .026]]
-    return ([('Hover', points[0]+[opening])] +
+    moves = ([('Hover', points[0]+[opening])] +
             [('Descend', q+[opening]) for q in points[1:]] +
             [('Close', points[-1]+[9])] +
             [('Lift', q+[9]) for q in points[-2::-1]] +
             [('Hold', points[0]+[9])])
+    if place_back:
+        # Release one waypoint (14 mm) above the original pinch. A tilted
+        # object may touch the table early, especially after a long pause.
+        clearance = opening + 10
+        moves += [('Lower', q+[9]) for q in points[1:-1]]
+        moves += [('Open', points[-2]+[clearance])]
+        moves += [('Retreat', q+[clearance]) for q in points[-3::-1]]
+    return moves

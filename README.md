@@ -2,7 +2,9 @@
 
 Control a simulated SO-101 follower with six sliders in NVIDIA Isaac Sim
 or in a local web browser. Run the built-in motion demo, inspect measured
-joint positions, or send joint targets over HTTP.
+joint positions, or send joint targets over HTTP. The [EdBot reaction demo](#edbot-reactions)
+adds interruptible instructions, gesture playback, simulated input and
+[live D455 face and hand tracking](#live-d455-face-and-hand-tracking).
 
 ![SO-101 browser controller](preview.png)
 
@@ -25,6 +27,126 @@ python -m pip install -r requirements.txt
 
 The launcher prefers a local `.runtime/so101-env` and otherwise uses the active Python executable. Set `ISAAC_PYTHON` to
 an absolute interpreter path to override it.
+
+## EdBot reactions
+
+After installing the requirements above, launch the reaction viewer from this checkout.
+Use the Isaac command only if you have accepted the [NVIDIA Omniverse license](https://docs.omniverse.nvidia.com/platform/latest/common/NVIDIA_Omniverse_License_Agreement.html).
+
+```bash
+# Choose one. Both use the same policy and browser controls.
+OMNI_KIT_ACCEPT_EULA=Y bash run.sh --reactions
+# Or use the SO-101 URDF directly with Mesa EGL, without Isaac or physics.
+python preview.py
+```
+
+Open [the viewer](http://127.0.0.1:8101/) and click **Run example**. During a
+table scan, the arm pauses to listen, resumes, turns toward a simulated sound
+on the right, finishes scanning and shows the gripper. For manual play, choose
+**Scan the table** or **Show the gripper**, then click **Listen**, either
+**Sound** arrow or any expression. The task clock pauses, the arm blends back
+to its saved pose and the same step continues. The arrow buttons use simulated
+directions. No microphone or physical robot is involved.
+
+For the two lift instructions, run `bash setup_yolo.sh` once before starting
+Isaac with the default lunch scene. **Lift the mug** and **Lift the can** use a
+fresh wrist RGB image, YOLOE mask and calibrated table plane. The arm lifts the
+object, lowers it back and opens the jaw 14 mm above the original pinch height. Interrupting perception discards that
+image. During the approach through retreat the latest button reaction waits
+until the gripper clears the object. Live tracking samples expire instead of
+replaying. **Reset table** restores the initial object poses. A scan is a motion
+routine. Only the lift tasks run detection.
+
+Drag on **Speaker** to simulate speech and a face position. Hold **Pointing hand**
+for 0.4 seconds and drag to guide the arm. Release to continue. **Pause task**
+holds motion and suppresses reactions until released. **Cancel task** returns
+to idle outside the protected grasp sequence. **Stop** immediately holds the
+drive setpoint and clears queued gestures. Press **Resume** to continue the
+instruction. The separate **Play 22 s** plays the original scripted reactions.
+A manual stop cancels that reel, including any scheduled resume.
+
+The [py_trees policy](edbot/reactions.py) takes events and monotonic seconds.
+Each tick selects stop, task ownership, hand following, listening, expression
+or idle, in priority order. The [simulation adapter](reaction_sim.py) limits
+target changes to 80 degrees per second and preserves the jaw command.
+The simulation hold supplies no hardware emergency protection.
+
+Reaction mode exposes `POST /event` instead of the manual `/target` endpoint.
+Use `GET /state` to inspect available `instructions`, the current `routine` and
+step, selected `reaction`, measured pose, `protected` flag and `queued` cue.
+A second instruction is ignored while a task is active.
+
+```bash
+curl -fsS http://127.0.0.1:8101/event -H 'Content-Type: application/json' -d '{"event":"run","id":"scan"}'
+sleep 2
+curl -fsS http://127.0.0.1:8101/event -H 'Content-Type: application/json' -d '{"event":"greeting"}'
+```
+
+| Event | Behavior |
+| --- | --- |
+| `{"event":"run","id":"scan"}` | Start `tour`, `scan`, `grip`, or, in Isaac when available, `cup`, `can`, `reset` |
+| `listen`, `sound_left`, `sound_right` | Briefly listen or orient toward a simulated sound |
+| `wake`, `greeting`, `agree`, `confused`, `thinking`, `happy` | Look up, wave, nod, tilt, think or sway |
+| `speaking`, `quiet` | Begin or end listening |
+| `{"event":"face","x":0.3,"y":0.4}` | Update speaker position while listening. Recenter after 0.5 s without updates. |
+| `{"event":"point","x":0.7,"y":0.5}` | Stream at 10–20 Hz. Follow after 0.4 s and release after a gap over 0.25 s or a `lost` event. |
+| `task_start`, `task_end` | Simulate a task owning or releasing the arm |
+| `stop`, `resume` | Latch or release a hold while preserving task ownership |
+| `idle`, `demo` | Clear interactive cues or start playback |
+
+Both coordinates range from 0 to 1 with image right and down positive.
+The mapping assumes a fixed front camera and needs calibration for a real mount.
+
+### Live D455 face and hand tracking
+
+Use a Linux desktop with a RealSense D455, Mesa EGL and access to the V4L2
+color device. The camera client expects one D455 color stream at
+`/dev/v4l/by-id/*455*video-index0`. It requests 640 × 480 at 30 fps.
+This mode connects to the local URDF preview. It does not require Isaac.
+
+Start the preview in an environment with `requirements.txt` installed.
+
+```bash
+SO101_PORT=8116 python preview.py
+```
+
+In a second terminal in the same checkout, install the optional camera
+dependencies in a separate environment and start the client.
+
+```bash
+python3.12 -m venv .runtime/cam-env
+.runtime/cam-env/bin/python -m pip install -r requirements-camera.txt
+.runtime/cam-env/bin/python live_rgb.py --port 8116 --seconds 300
+```
+
+The window shows mirrored RGB beside the simulated arm. The largest detected
+face guides the listening pose. Keep a hand visible for 0.4 seconds to
+switch to palm tracking. Move it out of view to return to the face.
+**Space** pauses motion input while the camera stays on. **Q** or **Esc**
+closes the camera. The default session lasts five minutes.
+
+MediaPipe processes frames locally. The client sends only reaction events
+and normalized coordinates to the loopback simulator. It uses no depth or
+microphone input and saves no images. The terminal reports detection counts
+and simulated pan ranges.
+
+### Test and record
+
+```bash
+python -m unittest discover -s tests
+python preview.py --test
+# On a dedicated, idle reaction viewer, exercise the event endpoint.
+python tests/live.py
+python tests/live_tasks.py  # add --pick to also exercise both lifts in Isaac with YOLOE
+# In a separate run with Isaac, record poses and frames, then encode with ffmpeg.
+OMNI_KIT_ACCEPT_EULA=Y bash run.sh --test-reactions --record
+python record.py .runtime/so101 edbot.mp4
+```
+
+The replay checks 4,400 simulation steps at 200 Hz and samples every tenth
+step. Omit `--record` to skip the image files. Encoding uses ffmpeg with
+drawtext and H.264. Set `SO101_PORT` consistently for the server and live test
+if the default port is in use.
 
 ## Start a demo
 

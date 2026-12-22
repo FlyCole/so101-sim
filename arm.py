@@ -93,6 +93,13 @@ class Arm:
         self.command(TABLE_VIEW if '--look-down' in sys.argv and '--test' not in sys.argv else HOME)
         self.steps = 0
 
+    @property
+    def names(self):
+        return self.robot.body_names
+
+    def hold(self):
+        return self.drive[0].rad2deg().tolist()
+
     def command(self, values):
         self.target = values
         self.goal = torch.tensor([values], dtype=torch.float32).deg2rad()
@@ -133,6 +140,23 @@ def check(arm):
 def main():
     if '--test-grasp' in sys.argv and (not NATIVE or '--test' in sys.argv):
         raise ValueError('Use --native --test-grasp separately from --test')
+    reactions = {'--test-reactions', '--reactions'}.intersection(sys.argv)
+    if reactions and (NATIVE or '--test' in sys.argv or len(reactions) != 1):
+        raise ValueError("Run one reaction mode separately from native and joint tests")
+    if "--test-reactions" in sys.argv:
+        from reaction_sim import check as check_reactions
+        return check_reactions(Arm(), DT, MODEL, RUN, "--record" in sys.argv)
+    if "--reactions" in sys.argv:
+        from reaction_sim import serve
+        from detector_client import DetectorClient
+        from table_pick import TablePick
+        detector = DetectorClient(DETECT_PYTHON, DETECT_ENV)
+        try:
+            arm = Arm()
+            picker = TablePick(arm, MODEL, TABLE_VIEW, DT, detector)
+            return serve(arm, DT, MODEL, "Isaac Lab · PhysX", picker)
+        finally:
+            detector.close()
     if NATIVE:
         from detector_client import DetectorClient
         from native import run

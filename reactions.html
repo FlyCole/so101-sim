@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EdBot · Tasks & reactions</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f3;color:#21282c;font:15px system-ui,sans-serif}
+main{max-width:1470px;margin:auto;padding:0 3vw 20px}
+header,.row,.group,footer{display:flex;align-items:center;gap:10px;justify-content:space-between}
+header{height:72px}strong{font-size:24px;letter-spacing:-1px}svg{vertical-align:middle;margin-right:10px}
+small,.label,output{font:12px ui-monospace,monospace;color:#56636a}
+.label{letter-spacing:1.4px;font-size:11px;text-transform:uppercase;font-weight:bold}
+#status{color:#117056}.offline{color:#ad3f2e!important}
+section{display:grid;grid-template-columns:minmax(0,1fr) 366px;gap:16px;align-items:start}
+aside,figure{border-radius:20px;border:1px solid #dce0df;overflow:hidden;background:white;margin:0}
+figure{position:sticky;top:12px;display:flex;flex-direction:column;justify-content:center;background:#eceff1}
+img{display:block;width:100%;aspect-ratio:1000/760;object-fit:contain;max-height:calc(100vh - 226px);min-height:410px;cursor:grab;touch-action:none}
+#overlay{position:absolute;top:16px;left:20px;right:20px;align-items:flex-start;pointer-events:none}
+#overlay button{pointer-events:auto}
+h1{margin:4px 0;font-size:clamp(21px,2.4vw,33px);font-weight:590;letter-spacing:-1px}
+aside{padding:18px;display:flex;flex-direction:column;gap:12px}
+h2{margin:0;font-size:19px;letter-spacing:-.4px}
+button{background:white;border:1px solid #d8dddf;font:550 13px system-ui;border-radius:10px;padding:9px 8px;color:inherit;cursor:pointer}
+button:hover{background:#f6f6f3;border-color:#adb4b6}
+button:disabled{opacity:.52;cursor:default}
+button[aria-pressed=true]{border-color:#cb661f;background:#fff3e8;color:#9d440e}
+#stop{background:#ab382b;color:white;border:none}#stop.resume{background:#14684e}
+.group>*{flex:1}.group{gap:8px}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+#pad{position:relative;overflow:hidden;touch-action:none;cursor:crosshair;height:94px;border-radius:12px;border:1px solid #dfe2df;background:radial-gradient(#c8d0d2 .9px,transparent 1px) 50% 50%/15px 15px,#f6f8f8}
+#dot{position:absolute;top:50%;left:50%;background:#e27a22;width:15px;height:15px;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 6px #e27a2226}
+#help{display:block;font:12px/1.45 system-ui;margin:6px 0 0;min-height:34px}
+footer{flex-wrap:wrap;margin-top:18px}#readout{display:flex;gap:22px}
+#readout b{color:#252d33;font-size:14px}
+#expressions,#sounds{grid-template-columns:repeat(3,1fr)}
+#sounds button{color:#155b50;background:#f2faf7;border-color:#b9dad2}
+#sounds button[aria-pressed=true]{color:#fff;background:#155b50}
+hr{width:100%;border:0;border-top:1px solid #e3e6e7;margin:2px 0}
+#tour{background:#243135;color:#fff;border:none;padding-inline:14px}
+#tour span{color:#ffab60;margin-right:8px}#demo,#restore{background:none;color:#375660;font-size:12px;padding:6px 10px;border:1px solid #d8dddf}
+#restore{flex:none}#restore[hidden]{display:none}#instructions button{padding-block:11px}
+#instructions button[aria-pressed=true]{border-color:#cf682b}
+#hint{font:13px/1.45 system-ui;color:#56636a;margin:0}
+figcaption{position:static;padding:16px 20px;background:#fff;border-top:1px solid #dce0df}
+#instruction{font-weight:600;font-size:16px}#detail{display:block;margin-top:5px;font:13px/1.4 system-ui}
+#track{display:flex;gap:4px;margin-top:12px}#track i{height:4px;flex:1;border-radius:3px;background:#e4e9e8}
+#track i.done{background:#14745c}#track i.now{background:#e68a3c}
+#count{margin-left:12px;white-space:nowrap}#step{white-space:nowrap}
+#mode,#behavior{background:#eceff1de;border-radius:6px}#mode{display:inline-block}
+@media(max-width:980px){#readout{gap:10px}section{grid-template-columns:1fr}header{height:62px}figure{position:relative;top:0}img{max-height:42vh;min-height:255px}figcaption{padding:12px}#engine,#orbitHint{display:none}#overlay{top:12px;left:12px;right:12px}#behavior{font-size:20px}aside{padding:14px}#reset{font-size:11px}}
+</style>
+<main>
+<header>
+<div class="row"><strong><svg width="36" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#242d31"/><path d="M8 27h13m-7 0 4-9-6-7 11-2 3 4m-3-4 3-4" stroke="#ffa04f" stroke-width="2.6" fill="none" stroke-linejoin="round" stroke-linecap="round"/><circle cx="12" cy="11" r="3" fill="white"/></svg>EdBot</strong><small id="engine"></small></div>
+<div class="row"><small id="status">Connecting…</small><button id="stop">■ &nbsp; Stop</button></div>
+</header>
+<section>
+<figure>
+<div id="overlay" class="row"><div><span class="label" id="mode">SO-101 · Simulation</span><h1 id="behavior">Starting up</h1></div><button id="reset">Reset view</button></div>
+<img id="screen" draggable="false" alt="SO-101 tabletop simulation">
+<figcaption aria-live="polite">
+<div class="row"><div><div id="instruction">Ready for a task</div><small id="detail">Choose a task, then click a reaction while the arm moves.</small></div><small id="count"></small></div>
+<div id="track"></div>
+</figcaption>
+</figure>
+<aside>
+<div class="row"><h2>Tasks</h2><button id="tour"><span>▶</span>Run example</button></div>
+<div id="instructions" class="grid"></div>
+<div class="row"><p id="hint">The example pauses a scan to listen and find a sound, then shows the gripper.</p><button id="restore" hidden>Reset table</button></div>
+<hr>
+<div class="row"><h2>Reactions</h2><button id="demo">Play 22 s</button></div>
+<div class="grid" id="sounds"></div>
+<div class="grid" id="expressions"></div>
+<hr>
+<div class="row"><span class="label">Simulated input</span><output id="coords">0.50, 0.50</output></div>
+<div class="group"><button id="point" aria-pressed="true">Pointing hand</button><button id="face" aria-pressed="false">Speaker</button></div>
+<div><div id="pad"><div id="dot"></div></div><small id="help">Press and hold for 0.4 s, then drag to guide the gripper. Release to end.</small></div>
+<div class="group"><button id="task">Task hold</button><button id="idle">Back to idle</button></div>
+</aside>
+</section>
+<footer><small id="orbitHint">Drag to orbit · Scroll to zoom</small><small>Simulated speech and sound · <span id="step"></span></small><output id="readout"></output></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const names={listen:'Listen',sound_left:'← Sound',sound_right:'Sound →',wake:'Look up',greeting:'Wave',agree:'Nod',confused:'Tilt head',thinking:'Think',happy:'Happy sway'};
+let state={},buttons={},pointer,mode='point',xy={x:.5,y:.5},timer,orbit,yaw=-57,pitch=18,zoom=1.23,lastURL;
+const pad=$('pad'),screenView=$('screen');
+async function post(event,values={}){
+  try{
+    const res=await fetch('/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({event,...values})});
+    if(!res.ok)throw Error();
+  }catch{$('status').textContent='Command failed';$('status').className='offline';}
+}
+function end(){
+  if(!timer)return;
+  clearInterval(timer);timer=null;pointer=null;
+  post(mode==='point'?'lost':'quiet');
+}
+function command(name){end();post(name);}
+for(const [event,label] of Object.entries(names)){
+  const btn=document.createElement('button');btn.textContent=label;btn.id=event;
+  if(event.startsWith('sound_'))btn.setAttribute('aria-label',event==='sound_left'?'Find sound on the left':'Find sound on the right');
+  btn.onclick=()=>command(event);
+  $(['listen','sound_left','sound_right'].includes(event)?'sounds':'expressions').append(btn);
+}
+function setup(info){
+  $('engine').textContent=info.engine;
+  for(const [id,label] of Object.entries(info.instructions)){
+    const btn=id==='tour'?$('tour'):id==='reset'?$('restore'):document.createElement('button');
+    if(!btn.id){btn.id=id;btn.textContent=label;$('instructions').append(btn)}
+    btn.hidden=false;
+    btn.onclick=()=>{end();post('run',{id})};
+    buttons[id]=btn;
+  }
+}
+function renderTask(){
+  const r=state.routine;
+  const active=r&&['running','paused','resuming'].includes(r.status);
+  const locked=state.stopped||state.task;
+  for(const [id,btn] of Object.entries(buttons)){
+    btn.disabled=Boolean(locked||active||state.demo);
+    btn.setAttribute('aria-pressed',String(Boolean(active&&r.id===id)));
+  }
+  $('count').textContent=active?'Step '+r.number+' / '+r.total:'';
+  $('demo').disabled=!state.demo&&(locked||active);
+  $('idle').disabled=!state.demo&&(locked||state.protected);
+  $('idle').textContent=active?'Cancel task':'Back to idle';
+  $('idle').setAttribute('aria-pressed','false');
+  $('task').textContent=state.task?'Release hold':active?'Pause task':'Task hold';
+  const label={running:'Running',paused:'Paused',resuming:'Resuming',complete:'Complete',failed:'Stopped'};
+  $('instruction').textContent=r?state.instructions[r.id]+' · '+label[r.status]:'Ready for a task';
+  let text='Choose a task, then click a reaction while the arm moves.';
+  if(r){
+    text=r.stage;
+    if(r.status==='complete')text='Finished · '+r.interruptions+' interruption'+(r.interruptions===1?'':'s');
+    else if(state.queued)text+=' · '+names[state.queued]+' queued until release';
+    else if(r.status==='paused')text+=locked?' · Waiting for release':' · Continues after reaction';
+    else if(r.status==='resuming')text+=' · Returning to saved pose';
+    else if(r.detail)text+=' · '+r.detail;
+    if(state.protected&&!state.queued&&!locked)text+=' · Reactions wait for release';
+  }
+  $('detail').textContent=text;
+  const track=$('track');
+  if(track.childElementCount!==(r?.total||0)){
+    track.replaceChildren();
+    for(let i=0;i<(r?.total||0);i++)track.append(document.createElement('i'));
+  }
+  if(r)Array.from(track.children).forEach((el,i)=>el.className=i+1<r.number||r.status==='complete'?'done':i+1===r.number?'now':'');
+  if(state.reaction==='instruction')$('behavior').textContent=r.status==='resuming'?'Returning to task':r.detail||r.stage;
+  if(state.reaction==='sound_left')$('behavior').textContent='Finding sound · Left';
+  if(state.reaction==='sound_right')$('behavior').textContent='Finding sound · Right';
+  if(state.reaction==='listen')$('behavior').textContent='Listening';
+  if(state.reaction==='task'&&active)$('behavior').textContent='Task paused';
+  $('mode').textContent=state.demo?'Reaction demo':active?'SO-101 · '+label[r.status]:'SO-101 · Simulation';
+  $('pad').style.opacity=state.protected?'.4':'1';
+  $('face').disabled=$('point').disabled=state.protected||locked;
+
+}
+$('demo').onclick=()=>command(state.demo?'idle':'demo');
+$('stop').onclick=()=>command(state.stopped?'resume':'stop');
+$('task').onclick=()=>command(state.task?'task_end':'task_start');
+$('idle').onclick=()=>command('idle');
+for(const key of ['face','point'])$(key).onclick=()=>{
+  end();mode=key;
+  for(const k of ['face','point'])$(k).setAttribute('aria-pressed',String(k===mode));
+  $('help').textContent=mode==='face'?'Hold and drag to simulate a moving speaker. Release to end speech.':'Press and hold for 0.4 s, then drag to guide the gripper. Release to end.';
+};
+const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+pad.onpointermove=e=>{
+  if(pointer!==e.pointerId)return;
+  const r=pad.getBoundingClientRect();
+  xy={x:clamp((e.clientX-r.left)/r.width,0,1),y:clamp((e.clientY-r.top)/r.height,0,1)};
+  $('dot').style.left=100*xy.x+'%';$('dot').style.top=100*xy.y+'%';
+  $('coords').textContent=xy.x.toFixed(2)+', '+xy.y.toFixed(2);
+};
+pad.onpointerdown=e=>{
+  if(timer||state.stopped||state.task||state.protected)return;
+  pointer=e.pointerId;pad.setPointerCapture(pointer);pad.onpointermove(e);
+  if(mode==='face')post('speaking');
+  post(mode,xy);timer=setInterval(()=>post(mode,xy),65);
+};
+pad.onlostpointercapture=end;window.onblur=end;
+screenView.onpointerdown=e=>{orbit=[e.clientX,e.clientY];screenView.setPointerCapture(e.pointerId);};
+screenView.onpointermove=e=>{
+  if(!orbit)return;
+  yaw=clamp(yaw-(e.clientX-orbit[0])*.45,-360,360);
+  pitch=clamp(pitch+(e.clientY-orbit[1])*.35,5,89);orbit=[e.clientX,e.clientY];
+};
+screenView.onlostpointercapture=()=>orbit=null;
+screenView.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.001),.5,2.5);};
+$('reset').onclick=()=>{yaw=-57;pitch=18;zoom=1.23;};
+async function refresh(){
+  try{
+    if(!$('engine').textContent)setup(await (await fetch('/state')).json());
+    const res=await fetch('/frame?yaw='+yaw+'&pitch='+pitch+'&zoom='+zoom);
+    if(!res.ok)throw Error();
+    state=JSON.parse(res.headers.get('X-Arm'));
+    const url=URL.createObjectURL(await res.blob());
+    screenView.src=url;if(lastURL)URL.revokeObjectURL(lastURL);lastURL=url;
+    $('behavior').textContent=({...names,instruction:'Running task',stopped:'Stopped',idle:'Idle',follow_hand:'Following hand',task:'Task hold',listening:'Listening'})[state.reaction];
+    $('demo').innerHTML=state.demo?'End demo':'Play 22 s';
+    $('stop').className=state.stopped?'resume':'';
+    $('stop').textContent=state.stopped?'Resume':'■  Stop';
+    for(const id of [...Object.keys(names),'idle','demo','task']){
+      $(id).disabled=!state.demo&&(state.stopped||(state.task&&id!=='task'));
+      $(id).setAttribute('aria-pressed',String(id===state.reaction||id==='task'&&state.task));
+    }
+    renderTask();
+    $('readout').innerHTML=[['Pan',0],['Flex',3],['Roll',4]].map(([name,i])=>'<span>'+name+' <b>'+state.actual[i].toFixed(1)+'°</b></span>').join('');
+    $('step').textContent=(state.step/200).toFixed(2)+' s';
+    $('status').textContent='● Live';$('status').className='';
+    setTimeout(refresh,document.hidden?650:24);
+  }catch{
+    $('status').textContent='Disconnected';$('status').className='offline';setTimeout(refresh,1000);
+  }
+}
+refresh();
+</script>
+</html>
